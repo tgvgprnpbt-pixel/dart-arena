@@ -40,15 +40,22 @@ function spokenNumber(n){
  let tens=['','','zwanzig','dreißig','vierzig','fünfzig','sechzig','siebzig','achtzig','neunzig'];
  if(n<20)return small[n]||String(n);
  if(n<100){let unit=n%10;return (unit?(unit===1?'ein':small[unit])+'und':'')+tens[Math.floor(n/10)]}
- if(n<200)return 'einhundert'+(n%100?spokenNumber(n%100):'');
+ if(n<1000){let h=Math.floor(n/100),rest=n%100;return (h===1?'ein':small[h])+'hundert'+(rest?spokenNumber(rest):'')}
  return String(n);
 }
 function fieldAnnouncement(n,m){
- if(n===0)return 'Daneben';
+ if(n===0)return 'Aus.';
  if(n===25)return m===2?'Doppel Bull.':'Bull.';
  let word=spokenNumber(n);
  return m===3?'Triple '+word:m===2?'Doppel '+word:word[0].toUpperCase()+word.slice(1);
 }
+function announceRest(s,playerIndex,before){
+ if(s.opts.mode!=='X01'||data.settings.restSpeech===false)return;
+ if(s.done||s.leg!==before.leg||s.set!==before.set){say('Ausgecheckt.');return}
+ let bust=s.visit.length===0&&s.log[0]?.includes('Überworfen');
+ say((bust?'Überworfen. ':'')+'Rest '+spokenNumber(s.players[playerIndex].score)+'.');
+}
+function turnBefore(s){return {leg:s.leg,set:s.set}}
 function announceRemoteTurn(before,after){
  if(!before||!after||before.done)return;
  if(after.done){say(after.winner===null?'Spiel beendet, unentschieden':after.players[after.winner].name+' gewinnt');return}
@@ -134,6 +141,7 @@ function statsPage(){
 function settingsPage(){
  let voices=germanVoices(),rate=data.settings.rate||0.92,pitch=data.settings.pitch||1;
  app.innerHTML='<div class="sectionhead"><h2>Optionen</h2></div><div class="card stack"><h3>Sprachausgabe</h3><label class="row">Dart-Felder und Spieler ansagen <input id="speechSetting" type="checkbox" '+(data.settings.speech?'checked':'')+'></label>'+
+ '<label class="row">Restpunkte bei X01 ansagen <input id="restSpeechSetting" type="checkbox" '+(data.settings.restSpeech!==false?'checked':'')+'></label>'+
  '<label>Deutsche Stimme<select id="voiceSetting"><option value="">Frauenstimme automatisch'+(voices[0]?' · '+esc(voices[0].name):'')+'</option>'+
  voices.map(v=>'<option value="'+esc(v.voiceURI)+'" '+(data.settings.voiceURI===v.voiceURI?'selected':'')+'>'+esc(v.name)+(v.localService?' · lokal':'')+'</option>').join('')+'</select></label>'+
  '<p class="muted">Die App bevorzugt eine Frauenstimme, sofern sie am Stimmnamen erkennbar ist. Verfügbare Stimmen hängen von Browser und Gerät ab.</p>'+
@@ -144,7 +152,7 @@ function settingsPage(){
 function board(){
  const cx=150,cy=150,rad=a=>a*Math.PI/180,pt=(r,a)=>[cx+r*Math.sin(rad(a)),cy-r*Math.cos(rad(a))].join(' ');
  function wedge(r1,r2,a,b){return 'M '+pt(r1,a)+' L '+pt(r2,a)+' A '+r2+' '+r2+' 0 0 1 '+pt(r2,b)+' L '+pt(r1,b)+' A '+r1+' '+r1+' 0 0 0 '+pt(r1,a)+' Z'}
- let out='<svg class="dartboard" viewBox="0 0 300 300" aria-label="Interaktive Dartscheibe"><circle cx="150" cy="150" r="148" fill="#222b35" stroke="#516174" stroke-width="2"/>';
+ let out='<svg class="dartboard" viewBox="-20 -20 340 340" aria-label="Interaktive Dartscheibe mit Aus-Feld"><rect x="-20" y="-20" width="340" height="340" fill="transparent" data-n="0" data-m="1"/><circle cx="150" cy="150" r="167" fill="#33465b" stroke="#60758c" stroke-width="1" data-n="0" data-m="1" aria-label="Aus"/><circle cx="150" cy="150" r="148" fill="#222b35" stroke="#516174" stroke-width="2"/><text x="150" y="-9">AUS</text><text x="150" y="309">AUS</text>';
  E.order.forEach((n,i)=>{
   let a=i*18-9,b=a+18,alt=i%2,parts=[[20,61,1],[61,79,3],[79,103,1],[103,122,2]];
   parts.forEach(([r1,r2,m])=>{let fill=m===1?(alt?'#e7d5ad':'#252b2e'):(alt?'#23876c':'#bd4148');out+='<path data-n="'+n+'" data-m="'+m+'" d="'+wedge(r1,r2,a,b)+'" fill="'+fill+'" stroke="#65716e" stroke-width=".7"/>'});
@@ -209,7 +217,8 @@ async function actDart(n,m){
  if(!E.valid(n,m))return;
  say(fieldAnnouncement(n,m));
  if(room){await roomAction({type:'dart',n,m});return}
- snapshot();let was=data.game.done;try{E.dart(data.game,n,m);finishCheck(was)}catch(e){undo.pop();toast(e.message)}
+ snapshot();let was=data.game.done,i=data.game.current,before=turnBefore(data.game);
+ try{E.dart(data.game,n,m);announceRest(data.game,i,before);finishCheck(was)}catch(e){undo.pop();toast(e.message)}
 }
 function botMove(){
  let s=data.game;if(page!=='game'||!s||s.done||!s.players[s.current].bot||room)return;
@@ -250,7 +259,11 @@ function pollRoom(){
 }
 async function roomAction(action){
  if(!room)return;
- try{let r=await api('action',{code:room.code,token:room.token,action});acceptRoom(r)}catch(e){toast(e.message)}
+ let previous=data.game,idx=previous?.current;
+ try{let r=await api('action',{code:room.code,token:room.token,action});
+  if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceRest(r.game,idx,turnBefore(previous));
+  acceptRoom(r)
+ }catch(e){toast(e.message)}
 }
 function lobby(){
  app.innerHTML='<div class="card stack"><div class="eyebrow">Online</div><h2>Raum '+esc(room?.code)+'</h2><p class="muted">Teile den Code mit Spielern im selben erreichbaren Netzwerk.</p>'+
@@ -340,7 +353,7 @@ document.addEventListener('click',async e=>{
  else if(act==='pass'){
   let s=data.game;if(!s||s.done||s.players[s.current].bot)return;
   if(room){await roomAction({type:'pass'});return}
-  snapshot();E.pass(s);finishCheck(false);
+  snapshot();let i=s.current,before=turnBefore(s);E.pass(s);announceRest(s,i,before);finishCheck(false);
  }
  else if(act==='undo'){
   if(room){await roomAction({type:'undo'});return}
@@ -380,7 +393,7 @@ document.addEventListener('submit',async e=>{
   let s=data.game,ds=totalDarts(+fd.get('total'),s);if(!ds)throw Error('Diese Summe ist mit den verbleibenden Darts nicht möglich');
   say(fd.get('total')+' Punkte');
   if(room){await roomAction({type:'sequence',darts:ds});return}
-  snapshot();for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}finishCheck(false);
+  snapshot();let i=s.current,before=turnBefore(s);for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}announceRest(s,i,before);finishCheck(false);
  }else if(f.id==='roomForm'){
   let code=String(fd.get('code')).trim().toUpperCase(),name=String(fd.get('name')).trim();
   let r=await api(code?'join':'create',{code,name});modal.close();acceptRoom(r,r.token);pollRoom();
@@ -394,6 +407,7 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('change',async e=>{
  if(e.target.name==='mode'&&$('#lobbyX01'))$('#lobbyX01').hidden=e.target.value!=='X01';
  if(e.target.id==='speechSetting'){data.settings.speech=e.target.checked;save();if(e.target.checked)say('Sprachausgabe eingeschaltet');else if(window.speechSynthesis)window.speechSynthesis.cancel()}
+ if(e.target.id==='restSpeechSetting'){data.settings.restSpeech=e.target.checked;save()}
  if(e.target.id==='voiceSetting'){data.settings.voiceURI=e.target.value;save();window.speechSynthesis?.cancel();say('Triple zwanzig. Anna ist am Zug.',true)}
  if(e.target.id==='rateSetting'||e.target.id==='pitchSetting'){let key=e.target.id==='rateSetting'?'rate':'pitch';data.settings[key]=+e.target.value;save()}
  if(e.target.id==='importFile'&&e.target.files[0]){
