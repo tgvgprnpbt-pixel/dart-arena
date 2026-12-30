@@ -5,17 +5,23 @@ let data;try{data={...defaults,...JSON.parse(localStorage.getItem('dart-arena-v1
 if(!data.settings) data.settings={};
 if(!data.settings.callerVersion){data.settings.speech=true;data.settings.callerVersion=1;try{localStorage.setItem('dart-arena-v1',JSON.stringify(data))}catch{}}
 if(!data.settings.femaleVoiceVersion){data.settings.voiceURI='';data.settings.femaleVoiceVersion=1;try{localStorage.setItem('dart-arena-v1',JSON.stringify(data))}catch{}}
-let page='home',undo=[],selectedMode='X01',mult=1,inputMode='board',botTimer=null,room=null,pollTimer=null,tv=false,setupSelection=[],setupNames={},tournament=null;
+let page='home',undo=[],selectedMode='X01',mult=1,inputMode='board',botTimer=null,room=null,pollTimer=null,tv=false,setupSelection=[],setupNames={},tournament=null,speechBatch=null,botWaitSince=0,lastTap={key:'',at:0};
 function save(){try{localStorage.setItem('dart-arena-v1',JSON.stringify(data))}catch{}}
 let toastTimer;function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2500)}
 function say(t,force=false){
  if((!data.settings.speech&&!force)||!('speechSynthesis' in window)||!window.SpeechSynthesisUtterance)return;
+ if(speechBatch){speechBatch.push(t);return}
  try{
   let u=new window.SpeechSynthesisUtterance(t),voice=preferredVoice();
   u.lang=voice?.lang||'de-DE';if(voice)u.voice=voice;
   u.rate=Number(data.settings.rate)||0.92;u.pitch=Number(data.settings.pitch)||1;
-  window.speechSynthesis.speak(u);
+  window.speechSynthesis.cancel();window.speechSynthesis.speak(u);
  }catch{}
+}
+function batchSpeech(fn){
+ if(speechBatch)return fn();
+ speechBatch=[];
+ try{return fn()}finally{let parts=speechBatch;speechBatch=null;if(parts.length)say(parts.map(t=>/[.!?]$/.test(t)?t:t+'.').join(' '))}
 }
 function germanVoices(){
  if(!window.speechSynthesis?.getVoices)return [];
@@ -152,11 +158,10 @@ function settingsPage(){
 function board(){
  const cx=150,cy=150,rad=a=>a*Math.PI/180,pt=(r,a)=>[cx+r*Math.sin(rad(a)),cy-r*Math.cos(rad(a))].join(' ');
  function wedge(r1,r2,a,b){return 'M '+pt(r1,a)+' L '+pt(r2,a)+' A '+r2+' '+r2+' 0 0 1 '+pt(r2,b)+' L '+pt(r1,b)+' A '+r1+' '+r1+' 0 0 0 '+pt(r1,a)+' Z'}
- let out='<svg class="dartboard" viewBox="-20 -20 340 340" aria-label="Interaktive Dartscheibe mit Aus-Feld"><rect x="-20" y="-20" width="340" height="340" fill="transparent" data-n="0" data-m="1"/><circle cx="150" cy="150" r="167" fill="#33465b" stroke="#60758c" stroke-width="1" data-n="0" data-m="1" aria-label="Aus"/><circle cx="150" cy="150" r="148" fill="#222b35" stroke="#516174" stroke-width="2"/><text x="150" y="-9">AUS</text><text x="150" y="309">AUS</text>';
+ let out='<svg class="dartboard" viewBox="0 0 300 300" aria-label="Interaktive Dartscheibe, schwarzer Rand zählt als Aus"><rect width="300" height="300" fill="transparent" data-n="0" data-m="1"/><circle cx="150" cy="150" r="148" fill="#222326" stroke="#516174" stroke-width="2" data-n="0" data-m="1" aria-label="Aus"/>';
  E.order.forEach((n,i)=>{
   let a=i*18-9,b=a+18,alt=i%2,parts=[[20,61,1],[61,79,3],[79,103,1],[103,122,2]];
   parts.forEach(([r1,r2,m])=>{let fill=m===1?(alt?'#e7d5ad':'#252b2e'):(alt?'#23876c':'#bd4148');out+='<path data-n="'+n+'" data-m="'+m+'" d="'+wedge(r1,r2,a,b)+'" fill="'+fill+'" stroke="#65716e" stroke-width=".7"/>'});
-  out+='<path data-n="'+n+'" data-m="1" d="'+wedge(122,148,a,b)+'" fill="transparent"/>';
   let [x,y]=pt(134,i*18).split(' ');out+='<text x="'+x+'" y="'+y+'">'+n+'</text>';
  });
  out+='<circle data-n="25" data-m="1" cx="150" cy="150" r="20" fill="#23876c" stroke="#65716e"/><circle data-n="25" data-m="2" cx="150" cy="150" r="9" fill="#bd4148" stroke="#65716e"/></svg>';return out;
@@ -215,13 +220,17 @@ function finishCheck(wasDone){
 async function actDart(n,m){
  if(!data.game||data.game.done)return;
  if(!E.valid(n,m))return;
- say(fieldAnnouncement(n,m));
  if(room){await roomAction({type:'dart',n,m});return}
  snapshot();let was=data.game.done,i=data.game.current,before=turnBefore(data.game);
- try{E.dart(data.game,n,m);announceRest(data.game,i,before);finishCheck(was)}catch(e){undo.pop();toast(e.message)}
+ try{batchSpeech(()=>{say(fieldAnnouncement(n,m));E.dart(data.game,n,m);announceRest(data.game,i,before);finishCheck(was)})}catch(e){undo.pop();toast(e.message)}
 }
 function botMove(){
  let s=data.game;if(page!=='game'||!s||s.done||!s.players[s.current].bot||room)return;
+ if(data.settings.speech&&window.speechSynthesis&&(window.speechSynthesis.speaking||window.speechSynthesis.pending)){
+  if(!botWaitSince)botWaitSince=Date.now();
+  if(Date.now()-botWaitSince<7000){botTimer=setTimeout(botMove,250);return}
+ }
+ botWaitSince=0;
  let p=s.players[s.current],level=p.bot,n,m=1;
  if(s.opts.mode==='X01'){
   let route=E.routes(p.score,s.opts.out,3-s.visit.length);
@@ -261,8 +270,12 @@ async function roomAction(action){
  if(!room)return;
  let previous=data.game,idx=previous?.current;
  try{let r=await api('action',{code:room.code,token:room.token,action});
-  if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceRest(r.game,idx,turnBefore(previous));
-  acceptRoom(r)
+  batchSpeech(()=>{
+   if(action.type==='dart')say(fieldAnnouncement(action.n,action.m));
+   if(action.type==='sequence')say(spokenNumber(action.darts.reduce((a,d)=>a+E.value(d.n,d.m),0))+' Punkte.');
+   if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceRest(r.game,idx,turnBefore(previous));
+   acceptRoom(r)
+  })
  }catch(e){toast(e.message)}
 }
 function lobby(){
@@ -335,7 +348,12 @@ document.addEventListener('click',async e=>{
  if(el.dataset.remove!==undefined){let i=+el.dataset.remove;dialog('<div class="stack"><h2>Spieler löschen?</h2><p>'+esc(data.players[i].name)+'</p><button class="danger" data-act="confirmremove" data-index="'+i+'">Löschen</button>'+closeButton()+'</div>');return}
  if(el.dataset.input){inputMode=el.dataset.input;render();return}
  if(el.dataset.mult){mult=+el.dataset.mult;render();return}
- if(el.dataset.n!==undefined){let s=data.game;if(!s||s.done||s.players[s.current].bot||room&&room.seat!==s.current)return;await actDart(+el.dataset.n,+(el.dataset.m||mult));return}
+ if(el.dataset.n!==undefined){
+  let s=data.game;if(!s||s.done||s.players[s.current].bot||room&&room.seat!==s.current)return;
+  let n=+el.dataset.n,m=+(el.dataset.m||mult),key=n+':'+m,now=Date.now();
+  if(lastTap.key===key&&now-lastTap.at<200)return;
+  lastTap={key,at:now};await actDart(n,m);return
+ }
  if(el.dataset.match!==undefined){let i=+el.dataset.match,m=tournament.matches[i];tournament.active=i;persistTournament();start([m.a,m.b].map(n=>data.players.find(p=>p.name===n)||n),{mode:'X01',start:tournament.start,tournamentIndex:i});return}
  let act=el.dataset.act;
  if(act==='close'){delete modal.dataset.return;delete modal.dataset.board;modal.close()}
@@ -353,7 +371,7 @@ document.addEventListener('click',async e=>{
  else if(act==='pass'){
   let s=data.game;if(!s||s.done||s.players[s.current].bot)return;
   if(room){await roomAction({type:'pass'});return}
-  snapshot();let i=s.current,before=turnBefore(s);E.pass(s);announceRest(s,i,before);finishCheck(false);
+  snapshot();let i=s.current,before=turnBefore(s);batchSpeech(()=>{E.pass(s);announceRest(s,i,before);finishCheck(false)});
  }
  else if(act==='undo'){
   if(room){await roomAction({type:'undo'});return}
@@ -391,9 +409,8 @@ document.addEventListener('submit',async e=>{
   save();if(modal.dataset.return==='setup'){delete modal.dataset.return;showSetup()}else{modal.close();render()}
  }else if(f.id==='totalForm'){
   let s=data.game,ds=totalDarts(+fd.get('total'),s);if(!ds)throw Error('Diese Summe ist mit den verbleibenden Darts nicht möglich');
-  say(fd.get('total')+' Punkte');
   if(room){await roomAction({type:'sequence',darts:ds});return}
-  snapshot();let i=s.current,before=turnBefore(s);for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}announceRest(s,i,before);finishCheck(false);
+  snapshot();let i=s.current,before=turnBefore(s);batchSpeech(()=>{say(fd.get('total')+' Punkte.');for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}announceRest(s,i,before);finishCheck(false)});
  }else if(f.id==='roomForm'){
   let code=String(fd.get('code')).trim().toUpperCase(),name=String(fd.get('name')).trim();
   let r=await api(code?'join':'create',{code,name});modal.close();acceptRoom(r,r.token);pollRoom();
