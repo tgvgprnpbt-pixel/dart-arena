@@ -1,0 +1,24 @@
+DART ARENA – Einzelgerät
+
+Dieses Paket enthält die lokale WebApp. Online-Spielräume sind ausgeblendet.
+Mehrere Spieler können sich ein Gerät teilen. Bots und lokale Statistik bleiben verfügbar.
+
+Kostenlose Bereitstellung über GitHub Pages
+1. ZIP entpacken.
+2. Auf github.com ein öffentliches Repository erstellen.
+3. Die entpackten Dateien direkt in das Repository hochladen. index.html muss oben liegen.
+4. Unter Settings > Pages bei Build and deployment "Deploy from a branch" wählen.
+5. Den Branch main und den Ordner / (root) wählen und speichern.
+6. Nach der Veröffentlichung die angezeigte HTTPS-Adresse öffnen.
+
+Auf iPhone oder iPad
+1. Adresse in Safari öffnen und vollständig laden lassen.
+2. Teilen > Zum Home-Bildschirm wählen.
+3. Falls angeboten "Als Web-App öffnen" aktivieren und hinzufügen.
+4. Für einen Offline-Test Flugmodus einschalten und das Symbol erneut öffnen.
+
+Die kostenlose GitHub-Pages-Variante benötigt ein öffentliches Repository.
+Die WebApp braucht für den ersten Aufruf und Updates Internet. Der Browser kann
+zwischengespeicherte Daten bei Platzmangel löschen. Bei Bedarf erneut online öffnen.
+Spieler und Statistiken bleiben auf dem jeweiligen Gerät. Sicherungen können unter
+Optionen exportiert und importiert werden. Die Stimmen hängen vom Gerät ab.
