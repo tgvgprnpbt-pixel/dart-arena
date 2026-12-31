@@ -233,17 +233,19 @@ function spokenNumber(n){
  if(n<1000){let h=Math.floor(n/100),rest=n%100;return (h===1?'ein':small[h])+'hundert'+(rest?spokenNumber(rest):'')}
  return String(n);
 }
-function fieldAnnouncement(n,m){
- if(n===0)return 'Aus.';
- if(n===25)return m===2?'Doppel Bull.':'Bull.';
- let word=spokenNumber(n);
- return m===3?'Triple '+word:m===2?'Doppel '+word:word[0].toUpperCase()+word.slice(1);
+function announceTurn(s,phrase='ist am Zug'){
+ if(!s||s.done)return;
+ let p=s.players[s.current];
+ batchSpeech(()=>{
+  say(p.name+' '+phrase+'.');
+  if(s.opts.mode==='X01'&&data.settings.restSpeech!==false&&p.score>0&&p.score<180)
+   say('Rest '+spokenNumber(p.score)+'.');
+ });
 }
-function announceRest(s,playerIndex,before){
- if(s.opts.mode!=='X01'||data.settings.restSpeech===false)return;
+function announceOutcome(s,before){
+ if(s.opts.mode!=='X01')return;
  if(s.done||s.leg!==before.leg||s.set!==before.set){say('Ausgecheckt.');return}
- let bust=s.visit.length===0&&s.log[0]?.includes('Überworfen');
- say((bust?'Überworfen. ':'')+'Rest '+spokenNumber(s.players[playerIndex].score)+'.');
+ if(s.visit.length===0&&s.log[0]?.includes('Überworfen'))say('Überworfen.');
 }
 function turnBefore(s){return {leg:s.leg,set:s.set}}
 function announceRemoteTurn(before,after){
@@ -251,7 +253,7 @@ function announceRemoteTurn(before,after){
  if(after.done){say(after.winner===null?'Spiel beendet, unentschieden':after.players[after.winner].name+' gewinnt');return}
  if(before.current!==after.current||before.leg!==after.leg||before.set!==after.set||
     (after.visit.length===0&&(before.visit.length>0||before.log[0]!==after.log[0]))){
-  say(after.players[after.current].name+' ist am Zug');
+  announceTurn(after);
  }
 }
 function go(p){if(page==='camera'&&p!=='camera')globalThis.DartCamera?.stop();page=p;delete modal.dataset.board;modal.open&&modal.close();render()}
@@ -300,7 +302,7 @@ function showSetup(){
  '<button class="primary" type="submit">Spiel starten</button></form>');
 }
 function start(names,opts){
- data.game=E.create(names,opts);undo=[];room=null;stopPolling();save();go('game');say(data.game.players[0].name+' beginnt');
+ data.game=E.create(names,opts);undo=[];room=null;stopPolling();save();go('game');announceTurn(data.game,'beginnt');
 }
 function playersPage(){
  app.innerHTML='<div class="sectionhead"><div><div class="eyebrow">Profile</div><h2>Spieler</h2></div><button class="primary" data-act="addplayer">+ Spieler</button></div><div class="list">'+data.players.map((p,i)=>'<div class="card row"><div><h3>'+esc(p.name)+'</h3><p class="muted">'+(p.bot?'Computer · Stufe '+p.bot:'Mensch')+'</p></div><div class="actions"><button data-edit="'+i+'">Bearbeiten</button><button class="danger" data-remove="'+i+'">Löschen</button></div></div>').join('')+'</div>';
@@ -342,8 +344,8 @@ function statsPage(){
 }
 function settingsPage(){
  let voices=germanVoices(),rate=data.settings.rate||0.92,pitch=data.settings.pitch||1;
- app.innerHTML='<div class="sectionhead"><h2>Optionen</h2></div><div class="card stack"><h3>Sprachausgabe</h3><label class="row">Dart-Felder und Spieler ansagen <input id="speechSetting" type="checkbox" '+(data.settings.speech?'checked':'')+'></label>'+
- '<label class="row">Restpunkte bei X01 ansagen <input id="restSpeechSetting" type="checkbox" '+(data.settings.restSpeech!==false?'checked':'')+'></label>'+
+ app.innerHTML='<div class="sectionhead"><h2>Optionen</h2></div><div class="card stack"><h3>Sprachausgabe</h3><label class="row">Spieler und Spielverlauf ansagen <input id="speechSetting" type="checkbox" '+(data.settings.speech?'checked':'')+'></label>'+
+ '<label class="row">Rest unter 180 beim Zugbeginn ansagen <input id="restSpeechSetting" type="checkbox" '+(data.settings.restSpeech!==false?'checked':'')+'></label>'+
  '<label>Deutsche Stimme<select id="voiceSetting"><option value="">Frauenstimme automatisch'+(voices[0]?' · '+esc(voices[0].name):'')+'</option>'+
  voices.map(v=>'<option value="'+esc(v.voiceURI)+'" '+(data.settings.voiceURI===v.voiceURI?'selected':'')+'>'+esc(v.name)+(v.localService?' · lokal':'')+'</option>').join('')+'</select></label>'+
  '<p class="muted">Die App bevorzugt eine Frauenstimme, sofern sie am Stimmnamen erkennbar ist. Verfügbare Stimmen hängen von Browser und Gerät ab.</p>'+
@@ -410,15 +412,15 @@ function finishCheck(wasDone){
  data.history.unshift({mode:s.opts.mode,date:new Date().toISOString(),winner,players:JSON.parse(JSON.stringify(s.players))});
  data.history=data.history.slice(0,500);say(winner?winner+' gewinnt':'Unentschieden');
  if(tournament&&tournament.active!==null&&s.opts.tournamentIndex===tournament.active){let match=tournament.matches[tournament.active];match.winner=s.winner===null?match.a:(s.players[s.winner].name);tournament.active=null;persistTournament();if(s.winner===null)toast('Unentschieden · Erster Spieler gewinnt laut Turnierregel')}
- }else if(!s.done&&s.visit.length===0)say(s.players[s.current].name+' ist am Zug');
+ }else if(!s.done&&s.visit.length===0)announceTurn(s);
  save();render();
 }
 async function actDart(n,m){
  if(!data.game||data.game.done)return;
  if(!E.valid(n,m))return;
  if(room){await roomAction({type:'dart',n,m});return}
- snapshot();let was=data.game.done,i=data.game.current,before=turnBefore(data.game);
- try{batchSpeech(()=>{say(fieldAnnouncement(n,m));E.dart(data.game,n,m);announceRest(data.game,i,before);finishCheck(was)})}catch(e){undo.pop();toast(e.message)}
+ snapshot();let was=data.game.done,before=turnBefore(data.game);
+ try{batchSpeech(()=>{E.dart(data.game,n,m);announceOutcome(data.game,before);finishCheck(was)})}catch(e){undo.pop();toast(e.message)}
 }
 function botMove(){
  let s=data.game;if(page!=='game'||!s||s.done||!s.players[s.current].bot||room)return;
@@ -453,10 +455,10 @@ function onlineDialog(){
 }
 function acceptRoom(r,token){
  let changed=!room||room.version!==r.version;
- let previous=room&&room.code===r.code?data.game:null;
+ let previous=room&&room.code===r.code&&page==='game'?data.game:null;
  room={code:r.code,token:token||room?.token,turn:r.turn,seat:r.seat,version:r.version,host:r.host,names:r.names};
  try{sessionStorage.setItem('dart-arena-room',JSON.stringify({code:room.code,token:room.token}))}catch{}
- if(r.game){if(changed)announceRemoteTurn(previous,r.game);data.game=r.game;save()}
+ if(r.game){if(changed){if(previous)announceRemoteTurn(previous,r.game);else announceTurn(r.game,'beginnt')}data.game=r.game;save()}
  if(changed){if(r.game){page='game';if(r.game.done&&!data.history.some(h=>h.roomCode===r.code)){let s=r.game;data.history.unshift({roomCode:r.code,mode:s.opts.mode,date:new Date().toISOString(),winner:s.winner===null?null:s.players[s.winner].name,players:s.players});save()}}else page='lobby';if(modal.open)modal.close();render()}
 }
 function pollRoom(){
@@ -464,12 +466,10 @@ function pollRoom(){
 }
 async function roomAction(action){
  if(!room)return;
- let previous=data.game,idx=previous?.current;
+ let previous=data.game;
  try{let r=await api('action',{code:room.code,token:room.token,action});
   batchSpeech(()=>{
-   if(action.type==='dart')say(fieldAnnouncement(action.n,action.m));
-   if(action.type==='sequence')say(spokenNumber(action.darts.reduce((a,d)=>a+E.value(d.n,d.m),0))+' Punkte.');
-   if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceRest(r.game,idx,turnBefore(previous));
+   if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceOutcome(r.game,turnBefore(previous));
    acceptRoom(r)
   })
  }catch(e){toast(e.message)}
@@ -567,7 +567,7 @@ document.addEventListener('click',async e=>{
  else if(act==='pass'){
   let s=data.game;if(!s||s.done||s.players[s.current].bot)return;
   if(room){await roomAction({type:'pass'});return}
-  snapshot();let i=s.current,before=turnBefore(s);batchSpeech(()=>{E.pass(s);announceRest(s,i,before);finishCheck(false)});
+  snapshot();batchSpeech(()=>{E.pass(s);finishCheck(false)});
  }
  else if(act==='undo'){
   if(room){await roomAction({type:'undo'});return}
@@ -581,7 +581,7 @@ document.addEventListener('click',async e=>{
  else if(act==='voice')voice();
  else if(act==='testspeech'){
   if(!('speechSynthesis' in window)||!window.SpeechSynthesisUtterance)toast('Sprachausgabe wird von diesem Browser nicht unterstützt');
-  else{window.speechSynthesis.cancel();say('Triple zwanzig. Doppel neunzehn. Anna ist am Zug.',true)}
+   else{window.speechSynthesis.cancel();say('Anna ist am Zug. Rest einhundertvierzig.',true)}
  }
  else if(act==='export')exportData();
 });
@@ -606,7 +606,7 @@ document.addEventListener('submit',async e=>{
  }else if(f.id==='totalForm'){
   let s=data.game,ds=totalDarts(+fd.get('total'),s);if(!ds)throw Error('Diese Summe ist mit den verbleibenden Darts nicht möglich');
   if(room){await roomAction({type:'sequence',darts:ds});return}
-  snapshot();let i=s.current,before=turnBefore(s);batchSpeech(()=>{say(fd.get('total')+' Punkte.');for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}announceRest(s,i,before);finishCheck(false)});
+   snapshot();let before=turnBefore(s);batchSpeech(()=>{for(let d of ds){E.dart(s,d.n,d.m);if(s.done||s.visit.length===0)break}announceOutcome(s,before);finishCheck(false)});
  }else if(f.id==='roomForm'){
   let code=String(fd.get('code')).trim().toUpperCase(),name=String(fd.get('name')).trim();
   let r=await api(code?'join':'create',{code,name});modal.close();acceptRoom(r,r.token);pollRoom();
@@ -621,7 +621,7 @@ document.addEventListener('change',async e=>{
  if(e.target.name==='mode'&&$('#lobbyX01'))$('#lobbyX01').hidden=e.target.value!=='X01';
  if(e.target.id==='speechSetting'){data.settings.speech=e.target.checked;save();if(e.target.checked)say('Sprachausgabe eingeschaltet');else if(window.speechSynthesis)window.speechSynthesis.cancel()}
  if(e.target.id==='restSpeechSetting'){data.settings.restSpeech=e.target.checked;save()}
- if(e.target.id==='voiceSetting'){data.settings.voiceURI=e.target.value;save();window.speechSynthesis?.cancel();say('Triple zwanzig. Anna ist am Zug.',true)}
+  if(e.target.id==='voiceSetting'){data.settings.voiceURI=e.target.value;save();window.speechSynthesis?.cancel();say('Anna ist am Zug. Rest einhundertvierzig.',true)}
  if(e.target.id==='rateSetting'||e.target.id==='pitchSetting'){let key=e.target.id==='rateSetting'?'rate':'pitch';data.settings[key]=+e.target.value;save()}
  if(e.target.id==='importFile'&&e.target.files[0]){
   try{let d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.players)||!Array.isArray(d.history)||!d.players.every(p=>typeof p.name==='string'))throw Error();
