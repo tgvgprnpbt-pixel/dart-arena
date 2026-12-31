@@ -70,7 +70,7 @@ function announceRemoteTurn(before,after){
   say(after.players[after.current].name+' ist am Zug');
  }
 }
-function go(p){page=p;delete modal.dataset.board;modal.open&&modal.close();render()}
+function go(p){if(page==='camera'&&p!=='camera')DartCamera.stop();page=p;delete modal.dataset.board;modal.open&&modal.close();render()}
 function dialog(html){modal.innerHTML=html;if(!modal.open)modal.showModal()}
 function closeButton(){return '<button type="button" data-act="close">Schließen</button>'}
 function render(){
@@ -80,6 +80,7 @@ function render(){
  $('#connection').textContent=room?'● Online · '+room.code:'● Lokal bereit';
  clearTimeout(botTimer);
  if(tv){renderGame();return}
+ if(page==='camera'){app.innerHTML='<div id="camera-test"></div>';DartCamera.mount($('#camera-test'));return}
  if(page==='home')home();else if(page==='players')playersPage();else if(page==='stats')statsPage();else if(page==='settings')settingsPage();else if(page==='game')renderGame();else if(page==='tournament')tournamentPage();else if(page==='lobby')lobby();
  if(modal.dataset.board&&modal.open)refreshBoardDialog();
 }
@@ -89,7 +90,8 @@ function home(){
  app.innerHTML='<section class="hero"><div class="copy"><div class="eyebrow">Deine Dart-Zentrale</div><h1>Spiel starten.</h1><p>Trainiere, spiele gegen Freunde und behalte deine Fortschritte im Blick.</p></div><svg class="art" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#52e0ad"><circle cx="100" cy="100" r="87" stroke-width="2"/><circle cx="100" cy="100" r="70" stroke-width="12" stroke-dasharray="11 11"/><circle cx="100" cy="100" r="49" stroke-width="2"/><circle cx="100" cy="100" r="34" stroke-width="8" stroke-dasharray="10 10"/><circle cx="100" cy="100" r="13" stroke-width="6"/><path d="M100 100L169 31 M151 49L149 26 165 12 169 31 189 35 174 49Z" stroke-width="5" stroke-linejoin="round"/></g></svg></section>'+
  (data.game&&!data.game.done?'<section class="section card row"><div><h3>Spiel fortsetzen</h3><p class="muted">'+esc(data.game.opts.mode)+' · '+esc(data.game.players[data.game.current].name)+' am Zug</p></div><button class="primary" data-act="resume">Fortsetzen</button></section>':'')+
  '<section class="section"><div class="sectionhead"><h2>Spielmodi</h2><span class="pill">'+E.modes.length+' Modi</span></div><div class="grid">'+E.modes.map((m,i)=>'<button class="mode" data-mode="'+esc(m)+'"><span class="symbol">'+icons[i]+'</span><strong>'+esc(m)+'</strong><small>'+esc(descriptions[m])+'</small></button>').join('')+'</div></section>'+
- '<section class="section"><h2>Gemeinsam spielen</h2><div class="actions" style="margin-top:12px"><button data-act="online">Online-Raum</button><button data-act="tournament">Turnier erstellen</button>'+(tournament?'<button data-act="tournamentpage">Turnier fortsetzen</button>':'')+'</div></section>';
+ '<section class="section"><h2>Gemeinsam spielen</h2><div class="actions" style="margin-top:12px"><button data-act="online">Online-Raum</button><button data-act="tournament">Turnier erstellen</button>'+(tournament?'<button data-act="tournamentpage">Turnier fortsetzen</button>':'')+'</div></section>'+
+ '<section class="section"><h2>Kamera</h2><p class="muted">Treffererkennung ausprobieren.</p><button data-page="camera" style="margin-top:10px">Kamera-Test öffnen</button></section>';
 }
 function setup(mode){
  selectedMode=mode;setupSelection=data.players.map((_,i)=>i);setupNames={};

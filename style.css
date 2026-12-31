@@ -20,3 +20,5 @@ main:has(.arena-layout){max-width:1500px}.arena-layout{display:grid;grid-templat
 @media(max-width:800px) and (orientation:portrait){body.playing main{padding:0 2px 80px}body.playing .arena-entry{padding:0;border:0;background:transparent;gap:0}body.playing .arena-board .boardwrap{width:100%;max-width:none}body.playing .arena-board .boardwrap .dartboard{max-height:none}body.playing .arena-sidebar{padding:8px}}
 
 .top .brand{letter-spacing:.8px;white-space:nowrap}@media(max-width:390px){.top .brand{font-size:14px}.top .logo{font-size:22px}.top .status{font-size:10px;padding:4px 7px}}
+
+.camera-preview{display:block;width:100%;max-width:900px;height:auto;min-height:120px;margin:0 auto;background:#0b121c;border:1px solid var(--line);border-radius:12px;touch-action:manipulation;cursor:crosshair}.camera-feed{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}[data-cam-log]{overflow-wrap:anywhere}
