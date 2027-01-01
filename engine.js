@@ -9,13 +9,14 @@ function create(names,opts={}){
  if(ps.length<1)throw Error('Mindestens ein Spieler');
  if(['Scram','Tic Tac Toe'].includes(o.mode)&&ps.length!==2)throw Error('Dieser Modus benötigt genau zwei Spieler');
  if(['Killer','Elimination'].includes(o.mode)&&ps.length<2)throw Error('Dieser Modus benötigt mindestens zwei Spieler');
- const s={opts:o,players:ps,current:0,visit:[],before:null,round:1,leg:1,set:1,done:false,winner:null,log:[],grid:Array(9).fill(null),targets:[],visitStart:null};
+ const startIndex=Number.isInteger(o.startIndex)&&o.startIndex>=0&&o.startIndex<ps.length?o.startIndex:0;
+ const s={opts:o,players:ps,current:startIndex,startIndex,roundStarter:startIndex,legNumber:0,visit:[],before:null,round:1,leg:1,set:1,done:false,winner:null,log:[],grid:Array(9).fill(null),targets:[],visitStart:null};
  resetLeg(s);return s;
 }
 function resetLeg(s){
  s.visit=[];s.before=null;s.visitStart=null;
  s.players.forEach(p=>{p.score=s.opts.mode==='X01'?+s.opts.start:s.opts.mode==='Splitscore'?40:0;p.marks={};p.life=3;p.target=1;p.hit=0;p.position=0;p.board=[];p.shots=0});
- s.grid=Array(9).fill(null);s.round=1;s.scramPhase=0;
+ s.grid=Array(9).fill(null);s.round=1;s.scramPhase=s.roundStarter||0;
  s.targets=s.players.map((_,i)=>((i+1)*3-1)%20+1);
 }
 function value(n,m){return n*(m||1)}
@@ -33,15 +34,18 @@ function routes(score, out='Double', darts=3){
 function log(s,t){s.log.unshift(t);s.log=s.log.slice(0,100)}
 function next(s){
  s.visit=[];s.before=null;s.visitStart=null;
- do{ s.current=(s.current+1)%s.players.length;if(s.current===0)s.round++ }
+ do{ s.current=(s.current+1)%s.players.length;if(s.current===(s.roundStarter||0))s.round++ }
  while(['Killer','Elimination'].includes(s.opts.mode)&&s.players[s.current].life<=0&&s.players.some(p=>p.life>0));
 }
 function winLeg(s,i){
+ let legNumber=s.legNumber??((s.set-1)*(+s.opts.legs||1)+s.leg-1);
  let p=s.players[i];p.legs++;log(s,p.name+' gewinnt das Leg');
  if(s.opts.mode!=='X01'){s.done=true;s.winner=i;return}
  if(p.legs>=s.opts.legs){p.sets++;s.players.forEach(q=>q.legs=0);if(p.sets>=s.opts.sets){s.done=true;s.winner=i;return} s.set++;s.leg=1}
  else s.leg++;
- let starter=(s.leg+s.set-2)%s.players.length;resetLeg(s);s.current=starter;
+ s.legNumber=legNumber+1;
+ s.roundStarter=((s.startIndex||0)+s.legNumber)%s.players.length;
+ resetLeg(s);s.current=s.roundStarter;
 }
 function endVisit(s, bust=false){
  let p=s.players[s.current],oldRound=s.round;let points=bust?0:(s.visit.reduce((a,d)=>a+value(d.n,d.m),0));
@@ -50,10 +54,10 @@ function endVisit(s, bust=false){
  p.visits++;p.high=Math.max(p.high,points);
  log(s,p.name+' · '+(bust?'Überworfen':points+' Punkte'));
  next(s);
- if(s.opts.mode==='Scram'&&s.current===0){
+ if(s.opts.mode==='Scram'&&s.current===(s.roundStarter||0)){
   let closer=s.players[s.scramPhase];
   if(cricket.every(n=>(closer.marks[n]||0)>=3)){
-   if(s.scramPhase===0){s.scramPhase=1;s.players[1].marks={};log(s,'Rollenwechsel')}
+   if(s.scramPhase===(s.startIndex||0)){s.scramPhase=1-s.scramPhase;s.players[s.scramPhase].marks={};log(s,'Rollenwechsel')}
    else{s.done=true;let [a,b]=s.players;s.winner=a.score===b.score?null:a.score>b.score?0:1}
   }
  }

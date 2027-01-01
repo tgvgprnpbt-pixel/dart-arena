@@ -395,8 +395,25 @@ function showSetup(){
  (selectedMode==='X01'?'<div class="fields"><label>Startpunkte<select name="start">'+[101,201,301,501,701,901].map(n=>'<option '+(n===501?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Out<select name="out"><option>Double</option><option>Straight</option><option>Master</option></select></label><label>Legs pro Set<input name="legs" type="number" min="1" max="20" value="1"></label><label>Gewinnsets<input name="sets" type="number" min="1" max="10" value="1"></label></div>':'<p class="muted">'+esc(descriptions[selectedMode])+'</p>')+
  '<button class="primary" type="submit">Spiel starten</button></form>');
 }
+function nextStarter(names){
+ let labels=names.map(p=>typeof p==='string'?p:p.name);
+ let key=JSON.stringify([...labels].sort()),last=data.startRotations?.find(r=>r.key===key)?.name;
+ let previous=labels.indexOf(last),index=previous<0?0:(previous+1)%labels.length;
+ return {key,index,name:labels[index]};
+}
+function rememberStarter(rotation){
+ data.startRotations=[rotation,...(data.startRotations||[]).filter(r=>r.key!==rotation.key)].slice(0,100);
+}
 function start(names,opts){
- data.game=E.create(names,opts);undo=[];room=null;stopPolling();save();go('game');announceTurn(data.game,'beginnt');
+ let rotation=nextStarter(names);
+ data.game=E.create(names,{...opts,startIndex:rotation.index});rememberStarter(rotation);
+ undo=[];room=null;stopPolling();save();go('game');announceTurn(data.game,'beginnt');
+}
+async function rematch(){
+ let s=data.game;if(!s?.done)return;
+ if(room){if(room.host)await roomAction({type:'rematch'});return}
+ let opts={...s.opts};delete opts.tournamentIndex;
+ start(s.players.map(p=>({name:p.name,bot:p.bot})),opts);
 }
 function playersPage(){
  app.innerHTML='<div class="sectionhead"><div><div class="eyebrow">Profile</div><h2>Spieler</h2></div><button class="primary" data-act="addplayer">+ Spieler</button></div><div class="list">'+data.players.map((p,i)=>'<div class="card row"><div><h3>'+esc(p.name)+'</h3><p class="muted">'+(p.bot?'Computer · Stufe '+p.bot:'Mensch')+'</p></div><div class="actions"><button data-edit="'+i+'">Bearbeiten</button><button class="danger" data-remove="'+i+'">Löschen</button></div></div>').join('')+'</div>';
@@ -495,7 +512,9 @@ function renderGame(){
  ('webkitSpeechRecognition' in window||'SpeechRecognition' in window?'<button data-act="voice">♩ Spracheingabe</button>':'')+
  '<p class="muted">'+(p.bot?'Computer spielt …':room&&!enabled?'Warte auf den anderen Spieler …':'Eingabe bereit')+'</p>'+
  '<h3>Spielverlauf</h3><div class="list">'+s.log.slice(0,7).map(l=>'<div class="listrow muted">'+esc(l)+'</div>').join('')+'</div></div>';
- let finished='<div class="card row"><h3>Match abgeschlossen</h3><div class="actions">'+(undo.length?'<button data-act="undo">↶ Zurück</button>':'')+(s.opts.tournamentIndex!==undefined?'<button data-act="tournamentpage">Zum Turnier</button>':'')+'<button class="primary" data-act="newgame">Neues Spiel</button></div></div>';
+ let finished='<div class="card row"><h3>Match abgeschlossen</h3><div class="actions">'+(undo.length?'<button data-act="undo">↶ Zurück</button>':'')+(s.opts.tournamentIndex!==undefined?'<button data-act="tournamentpage">Zum Turnier</button>':'')+
+ (!room||room.host?'<button class="primary" data-act="rematch">Revanche</button>':'<span class="muted">Gastgeber kann Revanche starten.</span>')+
+ '<button data-act="newgame">Neues Spiel</button></div></div>';
  app.innerHTML=s.done?head+cards+marks+special+finished:
  '<div class="arena-layout"><section class="arena-board controls" aria-label="Dart-Eingabe">'+entry+'</section><aside class="arena-sidebar">'+head+cards+marks+special+info+'</aside></div>';
  if(p.bot&&!s.done&&!room)botTimer=setTimeout(botMove,650);
@@ -552,16 +571,18 @@ function acceptRoom(r,token){
  let previous=room&&room.code===r.code&&page==='game'?data.game:null;
  room={code:r.code,token:token||room?.token,turn:r.turn,seat:r.seat,version:r.version,host:r.host,names:r.names};
  try{sessionStorage.setItem('dart-arena-room',JSON.stringify({code:room.code,token:room.token}))}catch{}
- if(r.game){if(changed){if(previous)announceRemoteTurn(previous,r.game);else announceTurn(r.game,'beginnt')}data.game=r.game;save()}
- if(changed){if(r.game){page='game';if(r.game.done&&!data.history.some(h=>h.roomCode===r.code)){let s=r.game;data.history.unshift({roomCode:r.code,mode:s.opts.mode,date:new Date().toISOString(),winner:s.winner===null?null:s.players[s.winner].name,players:s.players});save()}}else page='lobby';if(modal.open)modal.close();render()}
+ if(r.game){if(changed){if(previous?.done&&!r.game.done)announceTurn(r.game,'beginnt');else if(previous)announceRemoteTurn(previous,r.game);else announceTurn(r.game,'beginnt')}data.game=r.game;save()}
+ if(changed){if(r.game){page='game';if(r.game.done&&!data.history.some(h=>h.roomCode===r.code&&(h.matchNumber||1)===(r.matchNumber||1))){let s=r.game;data.history.unshift({roomCode:r.code,matchNumber:r.matchNumber||1,mode:s.opts.mode,date:new Date().toISOString(),winner:s.winner===null?null:s.players[s.winner].name,players:s.players});save()}}else page='lobby';if(modal.open)modal.close();render()}
 }
 function pollRoom(){
  stopPolling();pollTimer=setInterval(async()=>{if(!room)return;try{let r=await api('room?code='+room.code+'&token='+room.token);acceptRoom(r)}catch(e){$('#connection').textContent='● Verbindung prüfen'}},1500);
 }
 async function roomAction(action){
  if(!room)return;
- let previous=data.game;
+ let previous=data.game,rotation=['start','rematch'].includes(action.type)?nextStarter(room.names):null;
+ if(rotation)action={...action,startIndex:rotation.index};
  try{let r=await api('action',{code:room.code,token:room.token,action});
+  if(rotation){rememberStarter(rotation);save()}
   batchSpeech(()=>{
    if(previous&&r.game&&action.type==='dart')announceHit(action.n,action.m);
    if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceOutcome(r.game,turnBefore(previous));
@@ -650,6 +671,7 @@ document.addEventListener('click',async e=>{
  if(act==='close'){delete modal.dataset.return;delete modal.dataset.board;modal.close()}
  else if(act==='bigboard')openBoardDialog();
  else if(act==='resume')go('game');
+ else if(act==='rematch')await rematch();
  else if(act==='newgame'||act==='exitgame'){if(room){dialog('<div class="stack"><h2>Raum verlassen?</h2><p>Eine laufende Partie wird für alle Teilnehmer beendet.</p><button class="danger" data-act="leaveroom">Raum verlassen</button>'+closeButton()+'</div>')}else go('home')}
  else if(act==='addplayer')playerDialog();
  else if(act==='renames')dialog('<div class="stack"><h2>Namen ändern</h2>'+data.game.players.map((p,i)=>'<button data-rename="'+i+'">'+esc(p.name)+'</button>').join('')+closeButton()+'</div>');
