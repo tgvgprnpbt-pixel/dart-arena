@@ -1,5 +1,46 @@
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.DartVision=factory()})(globalThis,function(){
+// DeepDarts calibration labels in the original dataset order.
+const angle=9*Math.PI/180,s=Math.sin(angle),c=Math.cos(angle);
+const reference=[[-s,-c],[s,c],[-c,s],[c,-s]];
+const anchors=[[23,27],[37,58],[81,82],[135,169],[344,319]];
+function iou(a,b){
+ let l=Math.max(a.x-a.w/2,b.x-b.w/2),r=Math.min(a.x+a.w/2,b.x+b.w/2);
+ let t=Math.max(a.y-a.h/2,b.y-b.h/2),d=Math.min(a.y+a.h/2,b.y+b.h/2);
+ let intersection=Math.max(0,r-l)*Math.max(0,d-t);
+ return intersection/(a.w*a.h+b.w*b.h-intersection||1);
+}
+// The exported YOLOv4Tiny head already decodes centers and probabilities.
+function decode(outputs,threshold=.35){
+ let candidates=Array.from({length:5},()=>[]);
+ for(let {shape,data} of outputs){
+  if(shape.length!==4||shape[0]!==1||shape[3]!==30||![25,50].includes(shape[1])||shape[1]!==shape[2]||data.length!==shape[1]*shape[2]*30)
+   throw Error('Das Modell hat ein unbekanntes Ausgabeformat.');
+  for(let i=0;i<data.length;i+=10){
+   let x=data[i],y=data[i+1],w=data[i+2],h=data[i+3],obj=data[i+4];
+   if(![x,y,w,h,obj].every(Number.isFinite)||x<0||x>1||y<0||y>1||w<=0||h<=0)continue;
+   for(let k=0;k<5;k++){
+    let confidence=obj*data[i+5+k];
+    if(Number.isFinite(confidence)&&confidence>=threshold)candidates[k].push({x,y,w,h,confidence,kind:k});
+   }
+  }
+ }
+ return candidates.map((list,k)=>{
+  list.sort((a,b)=>b.confidence-a.confidence);
+  let kept=[];
+  for(let item of list.slice(0,200)){
+   if(kept.some(old=>iou(old,item)>.45||Math.hypot(old.x-item.x,old.y-item.y)<.012))continue;
+   kept.push(item);if(kept.length===(k===0?3:1))break;
+  }
+  return kept;
+ });
+}
+return {reference,decode,iou};
+});
+
+;
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.DartCamera=factory()})(typeof globalThis!=='undefined'?globalThis:this,function(){
 const order=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+const vision=globalThis.DartVision||(typeof require==='function'?require('./vision.js'):null);
 const anchors=[[0,-1],[1,0],[0,1],[-1,0]];
 function solve(a,b){
  let m=a.map((r,i)=>[...r,b[i]]),n=b.length;
@@ -42,143 +83,191 @@ function boardMask(w,h,transform){
  }
  return {mask,count};
 }
-// A change detector for testing. A component endpoint is only a suggested tip.
-function detect(frame,base,w,h,area,transform){
- if(!base||frame.length!==base.length||!area.count)return null;
- let hist=new Uint32Array(511);
- for(let i=0;i<frame.length;i++)if(area.mask[i])hist[frame[i]-base[i]+255]++;
- let half=area.count/2,acc=0,offset=0;
- for(let i=0;i<hist.length;i++){acc+=hist[i];if(acc>=half){offset=i-255;break}}
- let changed=new Uint8Array(w*h),total=0;
- for(let i=0;i<changed.length;i++)if(area.mask[i]&&Math.abs(frame[i]-base[i]-offset)>24){changed[i]=1;total++}
- if(total<5||total>area.count*.16)return null;
- let seen=new Uint8Array(w*h),best=null;
- for(let start=0;start<changed.length;start++){
-  if(!changed[start]||seen[start])continue;
-  let stack=[start],pixels=[];seen[start]=1;
-  while(stack.length){let i=stack.pop();pixels.push(i);let x=i%w,y=Math.floor(i/w);
-   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){let xx=x+dx,yy=y+dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;let j=yy*w+xx;if(changed[j]&&!seen[j]){seen[j]=1;stack.push(j)}}
-  }
-  if(pixels.length<5||pixels.length>450)continue;
-  let xs=pixels.map(i=>(i%w+.5)/w),ys=pixels.map(i=>(Math.floor(i/w)+.5)/h);
-  let mx=xs.reduce((a,b)=>a+b,0)/xs.length,my=ys.reduce((a,b)=>a+b,0)/ys.length;
-  let xx=0,yy=0,xy=0;for(let i=0;i<xs.length;i++){let dx=(xs[i]-mx)*w,dy=(ys[i]-my)*h;xx+=dx*dx;yy+=dy*dy;xy+=dx*dy}
-  let angle=.5*Math.atan2(2*xy,xx-yy),dx=Math.cos(angle),dy=Math.sin(angle);
-  let lo=Infinity,hi=-Infinity,ends=[];
-  for(let i=0;i<xs.length;i++){let t=(xs[i]-mx)*w*dx+(ys[i]-my)*h*dy;if(t<lo){lo=t;ends[0]=[xs[i],ys[i]]}if(t>hi){hi=t;ends[1]=[xs[i],ys[i]]}}
-  if(hi-lo<3)continue;
-  let radius=p=>Math.hypot(...project(transform,...p)),tip=radius(ends[0])<radius(ends[1])?ends[0]:ends[1];
-  if(!best||pixels.length>best.size)best={point:tip,size:pixels.length};
- }
- return best;
+const modelURL='https://raw.githubusercontent.com/iambhabha/Dart-Vision/ec4f4daf264083a8fd4dda404d2bf17a7cfd4fb6/deepdarts_models/deepdarts_d1.tflite';
+const modelHash='8bcaa21b54b053649a4b93929a5e97426e8d4f2eeeee3d749ef77a856df91a3b';
+function calibrate(groups){
+ if(!groups||groups.length!==5||groups.slice(1).some(g=>!g.length))return null;
+ let pts=groups.slice(1).map(g=>[g[0].x,g[0].y]);
+ if(pts.some(p=>p.some(v=>!Number.isFinite(v)||v<0||v>1)))return null;
+ try{
+  let ref=vision.reference,h=homography(pts,ref),inv=homography(ref,pts);
+  let center=project(inv,0,0),ring=Array.from({length:32},(_,i)=>project(inv,Math.sin(i*Math.PI/16),-Math.cos(i*Math.PI/16)));
+  if(center.some(v=>!Number.isFinite(v)||v<-.1||v>1.1)||ring.some(p=>p.some(v=>!Number.isFinite(v)||v<-.5||v>1.5)))return null;
+  let area=Math.abs(ring.reduce((sum,p,i)=>{let q=ring[(i+1)%ring.length];return sum+p[0]*q[1]-q[0]*p[1]},0))/2;
+  if(area<.025||area>1.5)return null;
+  return {pts,h,inv};
+ }catch{return null}
+}
+function openModelDB(){
+ return new Promise((resolve,reject)=>{
+  if(!globalThis.indexedDB){reject(Error('Lokaler Modellspeicher ist nicht verfügbar.'));return}
+  let req=indexedDB.open('dart-arena-vision',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('models');
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+async function modelStore(mode,value){
+ let db=await openModelDB();
+ return new Promise((resolve,reject)=>{
+  let tx=db.transaction('models',mode==='get'?'readonly':'readwrite'),store=tx.objectStore('models');
+  let req=mode==='get'?store.get('deepdarts'):mode==='delete'?store.delete('deepdarts'):store.put(value,'deepdarts');
+  tx.oncomplete=()=>{db.close();resolve(req.result)};tx.onerror=()=>{db.close();reject(tx.error)};
+  tx.onabort=()=>{db.close();reject(tx.error||Error('Speichern fehlgeschlagen.'))};
+ });
+}
+function checkModel(buffer){
+ if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<16||buffer.byteLength>100*1024*1024||
+  String.fromCharCode(...new Uint8Array(buffer,4,4))!=='TFL3')throw Error('Bitte eine gültige .tflite-Datei auswählen.');
+ return buffer;
 }
 let active=null;
 function stop(){if(active){active.stop();active=null}}
 function mount(root){
  stop();
- let stream=null,raf=0,video=document.createElement('video'),canvas,ctx,small,smallCtx,points=[],h=null,inv=null,area=null,base=null,pending=null,pendingFrame=null,stable=null,stableCount=0,lastFrame=0,running=false,dead=false,records=[],message='Kamera starten und anschließend die vier Punkte markieren.';
- video.muted=true;video.playsInline=true;video.autoplay=true;video.setAttribute('playsinline','');
- video.className='camera-feed';
- root.innerHTML='<div class="card stack"><div class="row"><h2>Kamera-Test</h2><button data-page="home">Startseite</button></div><p class="muted">Testweise Bildänderungen erkennen. Markiere zuerst den äußeren Doppelring oben bei 20, rechts bei 6, unten bei 3 und links bei 11.</p>'+
+ let stream=null,worker=null,raf=0,timer=0,dead=false,ready=false,running=false,busy=false,inFlight=false,modelInfo=null;
+ let calibration=null,pending=null,stable=null,stableCount=0,seen=[],records=[],seq=0;
+ let message='Zuerst ein DeepDarts-Modell laden, dann die Kamera starten.';
+ let video=document.createElement('video');video.muted=true;video.playsInline=true;video.autoplay=true;video.setAttribute('playsinline','');
+ root.innerHTML='<div class="card stack"><div class="row"><h2>Kamera-Test · DeepDarts</h2><button data-page="home">Startseite</button></div>'+
+ '<p class="muted">Das Modell sucht vier Referenzpunkte und Dartspitzen im Kamerabild. Vorschläge müssen bestätigt werden.</p>'+
+ '<div class="card stack"><h3>1. Modell einrichten</h3><p class="muted">Das Modell wird einmal lokal gespeichert. Das externe Beispiel stammt von GitHub. Seine Weitergaberechte sind nicht geklärt. Alternativ eine eigene passende TFLite-Datei auswählen.</p>'+
+ '<div class="actions"><button class="primary" data-cam="download">Beispielmodell laden</button><button data-cam="import">Modell auswählen</button><input type="file" accept=".tflite" data-model-file hidden></div><p data-model-status role="status"></p></div>'+
+ '<h3>2. Kamera starten</h3><p class="muted">Die ganze Scheibe mit guter Beleuchtung und der 20 oben ins Bild nehmen. Gerät möglichst ruhig halten.</p>'+
  '<div class="actions"><button class="primary" data-cam="start">Kamera starten</button><button data-cam="stop" disabled>Kamera stoppen</button></div>'+
- '<canvas class="camera-preview" aria-label="Kamerabild, zum Markieren antippen"></canvas>'+
- '<p class="hint" role="status" data-cam-status></p><div class="actions"><button data-cam="calibrate" disabled>Neu kalibrieren</button><button data-cam="baseline" disabled>Leere / aktuelle Scheibe als Ausgangspunkt</button><button data-cam="detect" disabled>Erkennung starten</button></div>'+
- '<div class="card stack"><h3 data-cam-result>Kein Treffer vorgeschlagen</h3><p class="muted">Bei einem Vorschlag die markierte Spitze prüfen. Du kannst sie durch Tippen ins Bild korrigieren.</p><div class="actions"><button class="primary" data-cam="confirm" disabled>Treffer bestätigen</button><button data-cam="reject" disabled>Verwerfen</button></div></div>'+
- '<h3>Testverlauf</h3><div class="list" data-cam-log></div><p class="muted">Bilder bleiben auf diesem Gerät. Die Erkennung ist ein experimenteller Vorschlag und wird nicht automatisch gewertet.</p></div>';
- root.appendChild(video);
- canvas=root.querySelector('canvas');ctx=canvas.getContext('2d');small=document.createElement('canvas');smallCtx=small.getContext('2d',{willReadFrequently:true});
- let status=root.querySelector('[data-cam-status]'),result=root.querySelector('[data-cam-result]');
+ '<canvas class="camera-preview" aria-label="Kamerabild und erkannte Punkte"></canvas><p class="hint" role="status" data-cam-status></p>'+
+ '<div class="actions"><button data-cam="pause" disabled>Erkennung pausieren</button><button data-cam="reset" disabled>Neue Aufnahme</button></div>'+
+ '<div class="card stack"><h3 data-cam-result>Kein Treffer vorgeschlagen</h3><p class="muted">Bei Bedarf die tatsächliche Spitze im Bild antippen. Erst die Bestätigung zählt als Treffer.</p>'+
+ '<div class="actions"><button class="primary" data-cam="confirm" disabled>Treffer bestätigen</button><button data-cam="reject" disabled>Verwerfen</button></div></div>'+
+ '<h3>Testverlauf</h3><div class="list" data-cam-log></div><p class="muted">Kamerabilder bleiben auf diesem Gerät. Bei entfernten Darts „Neue Aufnahme“ drücken.</p></div>';
+ let canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),sample=document.createElement('canvas');
+ sample.width=sample.height=800;let sampleCtx=sample.getContext('2d',{willReadFrequently:true});
+ let status=root.querySelector('[data-cam-status]'),result=root.querySelector('[data-cam-result]'),modelStatus=root.querySelector('[data-model-status]');
  const button=name=>root.querySelector('[data-cam="'+name+'"]');
  function update(){
-  status.textContent=message;
-  button('start').disabled=!!stream;button('stop').disabled=!stream;
-  button('calibrate').disabled=!stream;button('baseline').disabled=!h||!stream;
-  button('detect').disabled=!base||!stream;button('detect').textContent=running?'Erkennung pausieren':'Erkennung starten';
-  button('confirm').disabled=!pending;button('reject').disabled=!pending;
-  result.textContent=pending?'Vorschlag · '+score(...project(h,...pending)).label:'Kein Treffer vorgeschlagen';
+  if(dead)return;
+  status.textContent=message;modelStatus.textContent=modelInfo?'Modell lokal gespeichert.':'Kein Modell gespeichert.';
+  button('start').disabled=!modelInfo||!!stream||busy;button('stop').disabled=!stream;
+  button('download').disabled=button('import').disabled=!!stream||busy;
+  button('pause').disabled=!ready||!!pending;button('pause').textContent=running?'Erkennung pausieren':'Erkennung fortsetzen';
+  button('reset').disabled=!ready;button('confirm').disabled=button('reject').disabled=!pending;
+  result.textContent=pending&&calibration?'Vorschlag · '+score(...project(calibration.h,...pending)).label:'Kein Treffer vorgeschlagen';
   root.querySelector('[data-cam-log]').textContent=records.length?records.join(' · '):'Noch keine bestätigten Treffer.';
  }
- function capture(){
-  smallCtx.drawImage(video,0,0,small.width,small.height);
-  return grayscale(smallCtx.getImageData(0,0,small.width,small.height).data);
+ modelStore('get').then(v=>{if(!dead){modelInfo=v||null;update()}}).catch(e=>{message=e.message;update()});
+ async function saveModel(buffer){
+  checkModel(buffer);await modelStore('put',buffer);modelInfo=buffer;message='Modell gespeichert. Kamera kann gestartet werden.';
  }
- function resetState(){points=[];h=null;inv=null;area=null;base=null;pending=null;pendingFrame=null;running=false;stable=null;stableCount=0}
+ async function download(){
+  busy=true;message='Beispielmodell wird von GitHub geladen …';update();
+  try{
+   let r=await fetch(modelURL);if(!r.ok)throw Error('Download fehlgeschlagen.');
+   let b=checkModel(await r.arrayBuffer());
+   if(!crypto.subtle)throw Error('Sichere Verbindung (HTTPS) erforderlich.');
+   let digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+   if(digest!==modelHash)throw Error('Prüfsumme des Modells stimmt nicht.');
+   await saveModel(b);
+  }catch(e){message='Modell konnte nicht geladen werden. '+e.message}
+  finally{busy=false;update()}
+ }
  function stopStream(){
-  running=false;if(raf)cancelAnimationFrame(raf);raf=0;
-  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;resetState();
+  running=ready=busy=inFlight=false;clearTimeout(timer);if(raf)cancelAnimationFrame(raf);raf=0;
+  if(worker){worker.terminate();worker=null}
+  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+  calibration=pending=stable=null;stableCount=0;
  }
- function dispose(){dead=true;stopStream();root.removeEventListener('click',click);canvas.removeEventListener('click',tap);document.removeEventListener('visibilitychange',visibility)}
+ function dispose(){dead=true;stopStream();root.removeEventListener('click',click);canvas.removeEventListener('click',tap);
+  root.querySelector('[data-model-file]').removeEventListener('change',importFile);document.removeEventListener('visibilitychange',visibility)}
  active={stop:dispose};
  function visibility(){if(document.hidden&&stream){stopStream();message='Kamera im Hintergrund gestoppt. Bitte erneut starten.';update()}}
  document.addEventListener('visibilitychange',visibility);
- function draw(ts){
+ function draw(){
   if(dead||!stream)return;
   if(video.readyState>=2){
    ctx.drawImage(video,0,0,canvas.width,canvas.height);
-   ctx.lineWidth=Math.max(2,canvas.width/300);ctx.font='bold '+Math.max(14,canvas.width/35)+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
-   function mark(x,y,text,color){ctx.strokeStyle=color;ctx.fillStyle=color;ctx.beginPath();ctx.arc(x*canvas.width,y*canvas.height,Math.max(7,canvas.width/65),0,Math.PI*2);ctx.stroke();ctx.fillText(text,x*canvas.width,y*canvas.height-20)}
-   points.forEach((p,i)=>mark(...p,['20','6','3','11'][i],'#52e0ad'));
-   if(inv){
-    ctx.strokeStyle='#52e0ad88';ctx.beginPath();
-    for(let i=0;i<=100;i++){let a=i*Math.PI*2/100,[x,y]=project(inv,Math.sin(a),-Math.cos(a));if(i===0)ctx.moveTo(x*canvas.width,y*canvas.height);else ctx.lineTo(x*canvas.width,y*canvas.height)}ctx.stroke();
+   let size=Math.max(9,canvas.width/65);
+   function mark(x,y,color,label){ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3;ctx.beginPath();
+    ctx.arc(x*canvas.width,y*canvas.height,size,0,Math.PI*2);ctx.stroke();ctx.font='bold '+size*1.5+'px system-ui';ctx.fillText(label,x*canvas.width+size,y*canvas.height-size)}
+   if(calibration){
+    ctx.strokeStyle='#52e0ad';ctx.lineWidth=2;ctx.beginPath();
+    for(let i=0;i<=100;i++){let a=i*Math.PI/50,[x,y]=project(calibration.inv,Math.sin(a),-Math.cos(a));if(i===0)ctx.moveTo(x*canvas.width,y*canvas.height);else ctx.lineTo(x*canvas.width,y*canvas.height)}ctx.stroke();
+    calibration.pts.forEach((p,i)=>mark(...p,'#52e0ad','R'+(i+1)));
    }
-   if(pending)mark(...pending,'?','#ffcf59');
-   if(running&&!pending&&base&&area&&ts-lastFrame>250){
-    lastFrame=ts;let frame=capture(),candidate=detect(frame,base,small.width,small.height,area,h);
-    if(candidate){
-     let p=candidate.point;
-     if(stable&&Math.hypot(p[0]-stable[0],p[1]-stable[1])<.025)stableCount++;else stableCount=1;
-     stable=p;
-     if(stableCount>=3){pending=p;pendingFrame=frame;running=false;message='Möglicher Treffer. Spitze prüfen und bestätigen oder verwerfen.';update()}
-    }else{stable=null;stableCount=0}
-   }
+   if(pending)mark(...pending,'#ffcf59','?');
   }
   raf=requestAnimationFrame(draw);
  }
+ function schedule(){clearTimeout(timer);if(running&&ready&&!pending&&!inFlight)timer=setTimeout(scan,1500)}
+ function scan(){
+  if(!running||!ready||pending||!worker||video.readyState<2){schedule();return}
+  sampleCtx.drawImage(video,0,0,800,800);
+  let image=sampleCtx.getImageData(0,0,800,800);inFlight=true;worker.postMessage({type:'scan',id:++seq,buffer:image.data.buffer},[image.data.buffer]);
+ }
+ function receive(groups){
+  let cal=calibrate(groups);calibration=cal;
+  if(!cal){stable=null;stableCount=0;message='Vier Referenzpunkte nicht sicher erkannt. Ganze Scheibe und Beleuchtung prüfen.';update();schedule();return}
+  let candidate=groups[0].find(g=>{
+   let p=project(cal.h,g.x,g.y);
+   return Math.hypot(...p)<1.3&&!seen.some(old=>Math.hypot(old[0]-p[0],old[1]-p[1])<.045);
+  });
+  if(candidate){
+   let p=project(cal.h,candidate.x,candidate.y);
+   if(stable&&Math.hypot(p[0]-stable[0],p[1]-stable[1])<.035)stableCount++;else stableCount=1;
+   stable=p;
+   if(stableCount>=2){pending=[candidate.x,candidate.y];running=false;message='Trefferspitze erkannt. Vorschlag prüfen und bestätigen.';update();return}
+  }else{stable=null;stableCount=0}
+  message='Scheibe erkannt. Warte auf eine neue Dartspitze.';update();schedule();
+ }
  async function start(){
   if(!navigator.mediaDevices?.getUserMedia){message='Kamera benötigt HTTPS und einen unterstützten Browser.';update();return}
-  button('start').disabled=true;message='Kamerafreigabe anfragen …';status.textContent=message;
+  busy=true;message='Kamerafreigabe anfragen …';update();
   try{
    let got=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
    if(dead){got.getTracks().forEach(t=>t.stop());return}
-   stream=got;video.srcObject=stream;await video.play();
-   if(dead){stopStream();return}
-   let ratio=video.videoWidth/video.videoHeight;if(!Number.isFinite(ratio)||ratio<=0)throw Error('Kein Kamerabild');
-   canvas.width=Math.min(960,video.videoWidth);canvas.height=Math.round(canvas.width/ratio);
-   small.width=240;small.height=Math.round(240/ratio);
-   resetState();message='Tippe auf den äußeren Doppelring bei 20, dann 6, 3 und 11.';update();raf=requestAnimationFrame(draw);
-  }catch(e){stopStream();message='Kamera nicht verfügbar. Freigabe und HTTPS prüfen. '+(e.name==='NotAllowedError'?'Zugriff wurde abgelehnt.':'');update()}
+   stream=got;video.srcObject=got;await video.play();if(dead){stopStream();return}
+   canvas.width=Math.min(960,video.videoWidth);canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
+   if(!canvas.width||!canvas.height)throw Error('Kein Kamerabild.');
+   worker=new Worker('detector-worker.js');
+   worker.onmessage=e=>{
+    if(dead||!worker)return;
+    let m=e.data;
+    if(m.type==='ready'){busy=false;ready=running=true;message='Modell geladen. Scheibe wird geprüft …';update();schedule()}
+    else if(m.type==='result'){inFlight=false;if(running)receive(m.groups);else schedule()}
+    else if(m.type==='error'){inFlight=false;running=false;busy=false;message='Modellfehler: '+m.message;update()}
+   };
+   worker.onerror=()=>{running=false;busy=false;message='Bilderkennung konnte nicht gestartet werden. Browser und Modell prüfen.';update()};
+   message='Lokales Erkennungsmodell wird vorbereitet …';update();raf=requestAnimationFrame(draw);
+   let buffer=modelInfo.slice(0);worker.postMessage({type:'init',buffer},[buffer]);
+  }catch(e){stopStream();message='Kamera konnte nicht gestartet werden. '+e.message;update()}
  }
  function tap(e){
-  if(!stream)return;
-  let r=canvas.getBoundingClientRect(),p=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];
-  if(!h){
-   points.push(p);
-   if(points.length===4){
-    try{h=homography(points,anchors);inv=homography(anchors,points);area=boardMask(small.width,small.height,h);message='Kalibriert. Scheibe frei halten und Ausgangspunkt aufnehmen.'}
-    catch(err){resetState();message=err.message+' Bitte erneut markieren.'}
-   }else message='Nächster Punkt am äußeren Doppelring: '+[20,6,3,11][points.length]+'.';
-   update();return;
-  }
-  if(!base){message='Zuerst den Ausgangspunkt aufnehmen.';update();return}
-  pending=p;pendingFrame=capture();running=false;message='Manuell markierte Spitze prüfen.';update();
+  if(!pending||!calibration)return;
+  let r=canvas.getBoundingClientRect();pending=[Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))];update();
+ }
+ async function importFile(e){
+  let file=e.target.files?.[0];if(!file)return;
+  busy=true;update();try{await saveModel(await file.arrayBuffer())}catch(err){message=err.message}finally{busy=false;e.target.value='';update()}
  }
  async function click(e){
   let b=e.target.closest('[data-cam]');if(!b||b.disabled)return;
   switch(b.dataset.cam){
+   case 'download':await download();return;
+   case 'import':root.querySelector('[data-model-file]').click();return;
    case 'start':await start();return;
    case 'stop':stopStream();message='Kamera gestoppt.';break;
-   case 'calibrate':resetState();message='Tippe auf den äußeren Doppelring bei 20, dann 6, 3 und 11.';break;
-   case 'baseline':base=capture();pending=null;pendingFrame=null;running=false;stable=null;stableCount=0;message='Ausgangspunkt gespeichert. Erkennung starten.';break;
-   case 'detect':running=!running;stable=null;stableCount=0;message=running?'Warte auf eine Bildänderung. Hände aus dem Bild nehmen.':'Erkennung pausiert.';break;
-   case 'confirm':if(pending){let [x,y]=project(h,...pending),hit=score(x,y);records.unshift(hit.label+' · '+hit.points+' Punkte');base=pendingFrame;pending=null;pendingFrame=null;running=true;message='Bestätigt. Warte auf den nächsten Treffer.'}break;
-   case 'reject':base=pendingFrame||base;pending=null;pendingFrame=null;running=true;message='Verworfen. Warte auf die nächste Änderung.';break;
+   case 'pause':running=!running;stable=null;stableCount=0;clearTimeout(timer);message=running?'Erkennung fortgesetzt.':'Erkennung pausiert.';if(running)schedule();break;
+   case 'reset':pending=stable=null;stableCount=0;seen=[];records=[];running=true;message='Neue Aufnahme. Bitte Darts entfernen.';schedule();break;
+   case 'confirm':if(pending&&calibration){
+    let p=project(calibration.h,...pending),hit=score(...p);seen.push(p);records.unshift(hit.label+' · '+hit.points+' Punkte');
+    pending=stable=null;stableCount=0;running=true;message='Bestätigt. Warte auf den nächsten Dart.';schedule();
+   }break;
+   case 'reject':if(pending&&calibration){seen.push(project(calibration.h,...pending));pending=stable=null;stableCount=0;running=true;message='Vorschlag verworfen.';schedule()}break;
   }
   update();
  }
- root.addEventListener('click',click);canvas.addEventListener('click',tap);update();
+ root.addEventListener('click',click);canvas.addEventListener('click',tap);
+ root.querySelector('[data-model-file]').addEventListener('change',importFile);update();
 }
-return {order,anchors,homography,project,score,grayscale,boardMask,detect,mount,stop};
+return {order,anchors,homography,project,score,grayscale,boardMask,calibrate,checkModel,mount,stop};
 });
 
 ;
@@ -199,7 +288,7 @@ function say(t,force=false){
   let u=new window.SpeechSynthesisUtterance(t),voice=preferredVoice();
   u.lang=voice?.lang||'de-DE';if(voice)u.voice=voice;
   u.rate=Number(data.settings.rate)||0.92;u.pitch=Number(data.settings.pitch)||1;
-  window.speechSynthesis.cancel();window.speechSynthesis.speak(u);
+  if(force)window.speechSynthesis.cancel();window.speechSynthesis.speak(u);
  }catch{}
 }
 function batchSpeech(fn){
@@ -232,6 +321,11 @@ function spokenNumber(n){
  if(n<100){let unit=n%10;return (unit?(unit===1?'ein':small[unit])+'und':'')+tens[Math.floor(n/10)]}
  if(n<1000){let h=Math.floor(n/100),rest=n%100;return (h===1?'ein':small[h])+'hundert'+(rest?spokenNumber(rest):'')}
  return String(n);
+}
+function announceHit(n,m){
+ let label=n===0?'Aus':n===25?(m===2?'Doppel Bull':'Bull'):
+  (m===3?'Triple ':m===2?'Doppel ':'')+spokenNumber(n);
+ say(label.charAt(0).toUpperCase()+label.slice(1)+'.');
 }
 function announceTurn(s,phrase='ist am Zug'){
  if(!s||s.done)return;
@@ -420,7 +514,7 @@ async function actDart(n,m){
  if(!E.valid(n,m))return;
  if(room){await roomAction({type:'dart',n,m});return}
  snapshot();let was=data.game.done,before=turnBefore(data.game);
- try{batchSpeech(()=>{E.dart(data.game,n,m);announceOutcome(data.game,before);finishCheck(was)})}catch(e){undo.pop();toast(e.message)}
+ try{batchSpeech(()=>{E.dart(data.game,n,m);announceHit(n,m);announceOutcome(data.game,before);finishCheck(was)})}catch(e){undo.pop();toast(e.message)}
 }
 function botMove(){
  let s=data.game;if(page!=='game'||!s||s.done||!s.players[s.current].bot||room)return;
@@ -469,6 +563,7 @@ async function roomAction(action){
  let previous=data.game;
  try{let r=await api('action',{code:room.code,token:room.token,action});
   batchSpeech(()=>{
+   if(previous&&r.game&&action.type==='dart')announceHit(action.n,action.m);
    if(previous&&r.game&&['dart','pass','sequence'].includes(action.type))announceOutcome(r.game,turnBefore(previous));
    acceptRoom(r)
   })

@@ -1,0 +1,10 @@
+LiteRT.js runtime
+Copyright Google LLC and contributors.
+Licensed under Apache License 2.0. See LICENSE.txt.
+
+Runtime: @litertjs/core 2.6.0 and @litertjs/wasm-utils 2.6.0
+https://github.com/google-ai-edge/LiteRT
+runtime.js is bundled from the following entry point.
+
+import {loadLiteRt,loadAndCompile,Tensor} from '@litertjs/core';
+globalThis.Lite={loadLiteRt,loadAndCompile,Tensor};
